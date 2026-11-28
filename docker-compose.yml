@@ -50,7 +50,7 @@ services:
         condition: service_healthy
 
   demo-app:
-    image: node:22.23.5-alpine
+    image: node:26.13.1-alpine
     container_name: acme-demo-app
     working_dir: /app
     command: ["node", "server.js"]
