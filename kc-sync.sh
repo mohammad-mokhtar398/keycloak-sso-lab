@@ -1,6 +1,9 @@
 #!/usr/bin/env sh
 # Triggers a full LDAP -> Keycloak user sync and a group -> role sync.
 set -e
+cd "$(dirname "$0")"
+# Use the same secrets as docker compose when a .env file exists
+if [ -f .env ]; then set -a; . ./.env; set +a; fi
 KC=http://localhost:8180
 TOKEN=$(curl -s -X POST "$KC/realms/master/protocol/openid-connect/token" \
   --data-urlencode client_id=admin-cli --data-urlencode grant_type=password \

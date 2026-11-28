@@ -1,0 +1,41 @@
+name: security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly re-scan
+
+# Least privilege: this workflow only needs to read the code
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions pinned to full commit SHAs (tags can be moved)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Realm and seed files are valid JSON
+        run: for f in keycloak/*.json ldap/*/*.json; do python3 -m json.tool "$f" > /dev/null || exit 1; done
+      - name: Demo app has no syntax errors
+        run: node --check app/server.js
+      - name: Compose file is valid
+        run: docker compose config -q
+      - name: Every published port is bound to localhost only
+        run: |
+          if docker compose config --format json | python3 -c 'import sys,json; c=json.load(sys.stdin); bad=[(n,p.get("host_ip")) for n,s in c["services"].items() for p in s.get("ports",[]) if p.get("host_ip")!="127.0.0.1"]; print(bad); sys.exit(1 if bad else 0)'; then echo "ok"; else echo "A port is exposed beyond 127.0.0.1"; exit 1; fi

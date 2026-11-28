@@ -2,6 +2,8 @@
 # Loads demo users and groups into the LDAP directory (idempotent).
 set -e
 cd "$(dirname "$0")"
+# Use the same secrets as docker compose when a .env file exists
+if [ -f .env ]; then set -a; . ./.env; set +a; fi
 if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi
 $DC exec -T \
   -e LLDAP_URL=http://localhost:17170 \

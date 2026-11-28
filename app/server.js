@@ -15,8 +15,31 @@ const {
 } = process.env;
 
 const REDIRECT_URI = `${APP_URL}/callback`;
-const sessions = new Map();   // sid -> { user, idToken, claims }
+const sessions = new Map();   // sid -> { idToken, claims, created, seen }
 const pending = new Map();    // state -> { verifier, nonce, created }
+
+const SESSION_IDLE_MS = 30 * 60 * 1000;      // matches Keycloak SSO idle timeout
+const SESSION_MAX_MS = 8 * 60 * 60 * 1000;
+const LOGIN_TTL_MS = 10 * 60 * 1000;
+const MAX_PENDING = 1000;                    // cap unauthenticated state so /login can't exhaust memory
+const SECURE_COOKIE = APP_URL.startsWith('https://') ? '; Secure' : '';
+
+// Security headers on every response
+const SECURITY_HEADERS = {
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+// Drop expired sessions and abandoned login attempts every minute
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of sessions) if (now - v.seen > SESSION_IDLE_MS || now - v.created > SESSION_MAX_MS) sessions.delete(k);
+  for (const [k, v] of pending) if (now - v.created > LOGIN_TTL_MS) pending.delete(k);
+}, 60 * 1000).unref();
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest();
@@ -102,8 +125,16 @@ ${roles.includes('it-admins') ? '<p>🛠️ <b>Admin tools:</b> visible only to 
 // ---- Routes ----------------------------------------------------------------------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, APP_URL);
+  for (const [h, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(h, v);
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { allow: 'GET' }); return res.end(); }
+
   const sid = cookies(req).sid;
-  const session = sid && sessions.get(sid);
+  let session = sid && sessions.get(sid);
+  if (session) {
+    const now = Date.now();
+    if (now - session.seen > SESSION_IDLE_MS || now - session.created > SESSION_MAX_MS) { sessions.delete(sid); session = null; }
+    else session.seen = now;
+  }
 
   try {
     if (url.pathname === '/') {
@@ -115,6 +146,7 @@ const server = http.createServer(async (req, res) => {
       const state = b64url(crypto.randomBytes(16));
       const nonce = b64url(crypto.randomBytes(16));
       const verifier = b64url(crypto.randomBytes(32));
+      if (pending.size >= MAX_PENDING) pending.delete(pending.keys().next().value);
       pending.set(state, { verifier, nonce, created: Date.now() });
       const auth = new URL(`${PUBLIC_ISSUER}/protocol/openid-connect/auth`);
       auth.search = new URLSearchParams({
@@ -130,7 +162,7 @@ const server = http.createServer(async (req, res) => {
       const state = url.searchParams.get('state');
       const p = pending.get(state);
       pending.delete(state);
-      if (!p || Date.now() - p.created > 10 * 60 * 1000) throw new Error('Unknown or expired login attempt');
+      if (!p || Date.now() - p.created > LOGIN_TTL_MS) throw new Error('Unknown or expired login attempt');
       if (url.searchParams.get('error')) throw new Error(url.searchParams.get('error_description') || url.searchParams.get('error'));
 
       // Back-channel: exchange the code for tokens (client secret + PKCE verifier)
@@ -150,8 +182,9 @@ const server = http.createServer(async (req, res) => {
 
       const claims = await verifyIdToken(tokens.id_token, p.nonce);
       const newSid = b64url(crypto.randomBytes(24));
-      sessions.set(newSid, { idToken: tokens.id_token, claims });
-      res.writeHead(302, { location: '/', 'set-cookie': `sid=${newSid}; HttpOnly; SameSite=Lax; Path=/` });
+      if (sid) sessions.delete(sid);   // never reuse a pre-login session id (session fixation)
+      sessions.set(newSid, { idToken: tokens.id_token, claims, created: Date.now(), seen: Date.now() });
+      res.writeHead(302, { location: '/', 'set-cookie': `sid=${newSid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_MS / 1000}${SECURE_COOKIE}` });
       return res.end();
     }
 
@@ -162,7 +195,7 @@ const server = http.createServer(async (req, res) => {
         client_id: CLIENT_ID, post_logout_redirect_uri: `${APP_URL}/`,
         ...(session ? { id_token_hint: session.idToken } : {}),
       });
-      res.writeHead(302, { location: end.toString(), 'set-cookie': 'sid=; Max-Age=0; Path=/' });
+      res.writeHead(302, { location: end.toString(), 'set-cookie': `sid=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${SECURE_COOKIE}` });
       return res.end();
     }
 
@@ -170,9 +203,10 @@ const server = http.createServer(async (req, res) => {
 
     res.writeHead(404); res.end('Not found');
   } catch (err) {
+    // Log the detail server-side; show the user a generic message
     console.error('[auth]', err.message);
     res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(page('Sign-in error', `<h1>Sign-in failed</h1><p class="muted">${esc(err.message)}</p><a class="btn" href="/">Back</a>`));
+    res.end(page('Sign-in error', `<h1>Sign-in failed</h1><p class="muted">The sign-in could not be completed. Please try again.</p><a class="btn" href="/">Back</a>`));
   }
 });
 

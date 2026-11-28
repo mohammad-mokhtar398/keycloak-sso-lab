@@ -1,0 +1,16 @@
+# Gitleaks config: default rules, plus an allowlist for the lab's
+# intentionally public demo credentials (documented in README.md).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public demo credentials for the local lab"
+paths = [
+  '''ldap/users/.*\.json''',
+  '''\.env\.example''',
+]
+regexes = [
+  '''LabAdmin#2026''',
+  '''demo-app-secret-change-me''',
+  '''change-me-(jwt-secret|key-seed)-0123456789''',
+]

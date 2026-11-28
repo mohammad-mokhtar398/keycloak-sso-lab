@@ -67,6 +67,8 @@ sequenceDiagram
 
 Needs Docker (Docker Desktop, Colima or OrbStack).
 
+> **Security:** the lab binds every port to `127.0.0.1`, so it's reachable only from your own machine. The default passwords below are public demo values. To use your own, run `cp .env.example .env` and edit it before starting. See [SECURITY.md](SECURITY.md).
+
 ```bash
 docker compose up -d
 ./seed.sh            # creates demo users/groups in LDAP and syncs them to Keycloak
