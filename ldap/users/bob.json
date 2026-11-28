@@ -1,0 +1,1 @@
+{ "id": "bob", "email": "bob@acme.lab", "password": "Bob#2026", "displayName": "Bob Sales", "firstName": "Bob", "lastName": "Sales", "groups": ["sales"] }

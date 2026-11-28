@@ -1,0 +1,200 @@
+{
+  "realm": "acme",
+  "displayName": "ACME Corp",
+  "enabled": true,
+  "sslRequired": "external",
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "failureFactor": 5,
+  "passwordPolicy": "length(10) and upperCase(1) and digits(1) and specialChars(1) and notUsername",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "accessTokenLifespan": 300,
+  "browserFlow": "browser-with-conditional-mfa",
+  "roles": {
+    "realm": [
+      { "name": "it-admins", "description": "IT administrators (LDAP group it-admins). MFA is required." },
+      { "name": "sales", "description": "Sales team (LDAP group sales)" },
+      { "name": "finance", "description": "Finance team (LDAP group finance)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "demo-app",
+      "name": "ACME Demo Portal",
+      "description": "Sample web app protected with OpenID Connect (authorization code + PKCE)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${DEMO_APP_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "http://localhost:3180",
+      "baseUrl": "/",
+      "redirectUris": ["http://localhost:3180/callback"],
+      "webOrigins": ["http://localhost:3180"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3180/"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm roles as 'roles' claim",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "authentication methods (amr)",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "browser-with-conditional-mfa",
+      "description": "Cookie / password login. OTP is required only for users with the it-admins role.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-cookie", "requirement": "ALTERNATIVE", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false },
+        { "authenticator": "identity-provider-redirector", "requirement": "ALTERNATIVE", "priority": 20, "authenticatorFlow": false, "userSetupAllowed": false },
+        { "flowAlias": "mfa-forms", "requirement": "ALTERNATIVE", "priority": 30, "authenticatorFlow": true, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "mfa-forms",
+      "description": "Username/password, then conditional OTP",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "auth-username-password-form", "authenticatorConfig": "amr-pwd", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false },
+        { "flowAlias": "otp-for-admins", "requirement": "CONDITIONAL", "priority": 20, "authenticatorFlow": true, "userSetupAllowed": false }
+      ]
+    },
+    {
+      "alias": "otp-for-admins",
+      "description": "Ask for OTP when the user has the it-admins role",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        { "authenticator": "conditional-user-role", "authenticatorConfig": "is-it-admin", "requirement": "REQUIRED", "priority": 10, "authenticatorFlow": false, "userSetupAllowed": false },
+        { "authenticator": "auth-otp-form", "authenticatorConfig": "amr-otp", "requirement": "REQUIRED", "priority": 20, "authenticatorFlow": false, "userSetupAllowed": true }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    { "alias": "is-it-admin", "config": { "condUserRole": "it-admins", "negate": "false" } },
+    { "alias": "amr-pwd", "config": { "default.reference.value": "pwd", "default.reference.maxAge": "36000" } },
+    { "alias": "amr-otp", "config": { "default.reference.value": "otp", "default.reference.maxAge": "36000" } }
+  ],
+  "components": {
+    "org.keycloak.storage.UserStorageProvider": [
+      {
+        "name": "acme-ldap",
+        "providerId": "ldap",
+        "subComponents": {
+          "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
+            {
+              "name": "username",
+              "providerId": "user-attribute-ldap-mapper",
+              "config": {
+                "ldap.attribute": ["uid"], "user.model.attribute": ["username"],
+                "read.only": ["true"], "always.read.value.from.ldap": ["false"], "is.mandatory.in.ldap": ["true"]
+              }
+            },
+            {
+              "name": "email",
+              "providerId": "user-attribute-ldap-mapper",
+              "config": {
+                "ldap.attribute": ["mail"], "user.model.attribute": ["email"],
+                "read.only": ["true"], "always.read.value.from.ldap": ["false"], "is.mandatory.in.ldap": ["false"]
+              }
+            },
+            {
+              "name": "first name",
+              "providerId": "user-attribute-ldap-mapper",
+              "config": {
+                "ldap.attribute": ["givenName"], "user.model.attribute": ["firstName"],
+                "read.only": ["true"], "always.read.value.from.ldap": ["true"], "is.mandatory.in.ldap": ["false"]
+              }
+            },
+            {
+              "name": "last name",
+              "providerId": "user-attribute-ldap-mapper",
+              "config": {
+                "ldap.attribute": ["sn"], "user.model.attribute": ["lastName"],
+                "read.only": ["true"], "always.read.value.from.ldap": ["true"], "is.mandatory.in.ldap": ["false"]
+              }
+            },
+            {
+              "name": "ldap-groups-to-roles",
+              "providerId": "role-ldap-mapper",
+              "config": {
+                "roles.dn": ["ou=groups,dc=acme,dc=lab"],
+                "role.name.ldap.attribute": ["cn"],
+                "role.object.classes": ["groupOfUniqueNames"],
+                "roles.ldap.filter": ["(!(cn=lldap_*))"],
+                "membership.ldap.attribute": ["member"],
+                "membership.attribute.type": ["DN"],
+                "membership.user.ldap.attribute": ["uid"],
+                "mode": ["READ_ONLY"],
+                "user.roles.retrieve.strategy": ["LOAD_ROLES_BY_MEMBER_ATTRIBUTE"],
+                "use.realm.roles.mapping": ["true"]
+              }
+            }
+          ]
+        },
+        "config": {
+          "enabled": ["true"],
+          "priority": ["0"],
+          "vendor": ["other"],
+          "connectionUrl": ["ldap://lldap:3890"],
+          "bindDn": ["uid=admin,ou=people,dc=acme,dc=lab"],
+          "bindCredential": ["${LDAP_BIND_PASSWORD}"],
+          "authType": ["simple"],
+          "usersDn": ["ou=people,dc=acme,dc=lab"],
+          "usernameLDAPAttribute": ["uid"],
+          "rdnLDAPAttribute": ["uid"],
+          "uuidLDAPAttribute": ["entryUUID"],
+          "userObjectClasses": ["person"],
+          "customUserSearchFilter": ["(!(uid=admin))"],
+          "searchScope": ["1"],
+          "editMode": ["READ_ONLY"],
+          "importEnabled": ["true"],
+          "syncRegistrations": ["false"],
+          "trustEmail": ["true"],
+          "pagination": ["false"],
+          "fullSyncPeriod": ["3600"],
+          "changedSyncPeriod": ["300"],
+          "batchSizeForSync": ["1000"],
+          "cachePolicy": ["DEFAULT"]
+        }
+      }
+    ]
+  }
+}

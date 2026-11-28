@@ -1,0 +1,61 @@
+# Keycloak SSO lab: LDAP directory -> Keycloak (IdP) -> OIDC web app
+# Start:  docker compose up -d && ./seed.sh
+services:
+  lldap:
+    image: lldap/lldap:stable
+    container_name: acme-ldap
+    environment:
+      LLDAP_LDAP_BASE_DN: dc=acme,dc=lab
+      LLDAP_JWT_SECRET: ${LLDAP_JWT_SECRET:-change-me-jwt-secret-0123456789}
+      LLDAP_KEY_SEED: ${LLDAP_KEY_SEED:-change-me-key-seed-0123456789}
+      LLDAP_LDAP_USER_PASS: ${LDAP_ADMIN_PASSWORD:-LabAdmin#2026}
+      TZ: Africa/Cairo
+    ports:
+      - "17170:17170"   # LDAP admin web UI
+    volumes:
+      - ./ldap:/bootstrap:ro
+    healthcheck:
+      test: ["CMD", "/app/lldap", "healthcheck", "--config-file", "/data/lldap_config.toml"]
+      interval: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: acme-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-LabAdmin#2026}
+      # Browser-facing URL (token issuer). Apps on the docker network
+      # still reach Keycloak at http://keycloak:8080 for back-channel calls.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      LDAP_BIND_PASSWORD: ${LDAP_ADMIN_PASSWORD:-LabAdmin#2026}
+      DEMO_APP_SECRET: ${DEMO_APP_SECRET:-demo-app-secret-change-me}
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./keycloak/acme-realm.json:/opt/keycloak/data/import/acme-realm.json:ro
+    depends_on:
+      lldap:
+        condition: service_healthy
+
+  demo-app:
+    image: node:22-alpine
+    container_name: acme-demo-app
+    working_dir: /app
+    command: ["node", "server.js"]
+    environment:
+      PORT: 3180
+      PUBLIC_ISSUER: http://localhost:8180/realms/acme
+      INTERNAL_ISSUER: http://keycloak:8080/realms/acme
+      CLIENT_ID: demo-app
+      CLIENT_SECRET: ${DEMO_APP_SECRET:-demo-app-secret-change-me}
+      APP_URL: http://localhost:3180
+    ports:
+      - "3180:3180"
+    volumes:
+      - ./app:/app:ro
+    depends_on:
+      - keycloak
